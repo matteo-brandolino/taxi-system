@@ -43,3 +43,7 @@ If port 5432 is already in use, change `POSTGRES_PORT` in `.env`.
 
 - **Shared memory**: Docker gives a container 64 MB of `/dev/shm` by default. With millions of trips, parallel queries may fail with `could not resize shared memory segment`. If that happens, add `shm_size: 256mb` to the `postgres` service and recreate the container.
 - **Credentials**: user, password and database name are read only on the first start, when the volume is empty. Changing them in `.env` later does not change the existing database.
+
+## Stage 1: first load
+
+One real month of trips in a raw table: [commands and notes](docs/stage-1-first-load.md).
