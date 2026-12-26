@@ -112,3 +112,67 @@ The other five columns have no missing values in this month.
 
 - **`count(*)` counts rows, `count(column)` skips `NULL`.** The difference is the number of missing values.
 - **The first rows are not a fair sample.** 15% of the first 1,000 trips have no dropoff area, against 10% of the whole month.
+
+## First queries
+
+Three queries on the raw table, which has no indexes. These numbers are the "before" for the next steps.
+
+### 1. Trips and average total by payment type
+
+```sql
+SELECT count(*), payment_type, AVG(trip_total) AS average
+FROM trips_raw
+GROUP BY payment_type
+ORDER BY count DESC;
+```
+
+| Payment type | Trips | Average total ($) |
+|---|---|---|
+| Credit Card | 140,437 | 36.77 |
+| Cash | 119,613 | 19.97 |
+| Mobile | 77,498 | 19.28 |
+| Prcard | 64,859 | 24.57 |
+| Unknown | 20,921 | 24.95 |
+| No Charge | 1,327 | 15.57 |
+| Dispute | 272 | 23.93 |
+
+`count(*)` includes trips without a total, while `AVG` skips them. Of the 814 trips without a total, 766 were paid in cash.
+
+### 2. Trips per day
+
+```sql
+SELECT count(*), trip_start_timestamp::date AS date
+FROM trips_raw
+GROUP BY trip_start_timestamp::date
+ORDER BY date ASC;
+```
+
+31 rows, one per day. Weekends have about 9,000-10,000 trips, most weekdays 14,000-18,000. Two weekdays are lower, and both are holidays: January 1 and January 20 (Martin Luther King Day).
+
+### 3. One trip by `trip_id`
+
+```sql
+SELECT *
+FROM trips_raw
+WHERE trip_id = 'fe38dee0da4bc46177fcb83838c07b06c9442db5';
+```
+
+### Execution plans
+
+Measured with `EXPLAIN ANALYZE`. The time is the median of 5 runs in a row, with the table already in memory.
+
+| Query | Scan | Rows needed | Pages read | Time |
+|---|---|---|---|---|
+| By payment type | `Parallel Seq Scan` | all | 15,752 | 111 ms |
+| Per day | `Parallel Seq Scan` | all | 15,752 | 89 ms |
+| One trip | `Parallel Seq Scan` | 1 | 15,752 | 37 ms |
+
+15,752 pages of 8 kB are about 123 MB: the whole table, every time.
+
+### What the plans show
+
+- **A sequential scan is not always a problem.** The first two queries need every trip, so an index on `trip_id` would not help them.
+- **The third query reads everything to find one row.** It discards 424,926 trips. This is the case where an index helps.
+- **PostgreSQL does not stop at the first match.** No constraint says that `trip_id` is unique, so there could be other matches.
+- **Estimates can be wrong.** For the second query the planner expected 2,797 groups and found 31: it has statistics on the timestamp, not on its date.
+- **One measurement is not enough.** The first runs took 231, 209 and 100 ms, about 2-3 times the medians.
