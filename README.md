@@ -47,3 +47,7 @@ If port 5432 is already in use, change `POSTGRES_PORT` in `.env`.
 ## Stage 1: first load
 
 One real month of trips in a raw table: [commands and notes](docs/stage-1-first-load.md).
+
+## Stage 1: final schema
+
+Five tables with keys and constraints, filled from the raw table: [choices, commands and measurements](docs/stage-1-schema.md).
