@@ -1,10 +1,10 @@
 # Stage 1: load trips with Python
 
-Branch: `stage-1/load-trips` (in progress)
+Branch: `stage-1/load-trips`
 
-This branch replaces the manual `\copy` of the [first load](stage-1-first-load.md) with a Python script. The goal is to load 2024 and 2025, about 13 million trips, and to compare `INSERT` row by row with `COPY`.
+This branch replaces the manual `\copy` of the [first load](stage-1-first-load.md) with a Python script. It loads 2024 and 2025, 13,306,188 trips, and compares `INSERT` row by row with `COPY`.
 
-One month can now be downloaded and loaded with one command. The comparison is done: `COPY` is about 75 times faster than the best `INSERT` version.
+One command downloads and loads a month. On a sample, `COPY` is about 75 times faster than the best `INSERT` version.
 
 | File | Purpose |
 |---|---|
@@ -46,6 +46,16 @@ Expected on an empty `trips` table: `424927 trips in the file, 424927 new`. If t
 It downloads the file only if it is missing. On the first run, `uv` also creates the virtual environment and installs the dependencies.
 
 `--env-file .env` goes before the file name: anything after `elt/run.py` is passed to the script as an argument.
+
+To load all the other months, stopping at the first error:
+
+```bash
+for month in 2025-{02..12} 2024-{01..12}; do
+  uv run --env-file .env elt/run.py "$month" || break
+done
+```
+
+If it stops, the months already loaded stay in the database, and the same command can be run again.
 
 ### 4. Only download a month
 
@@ -117,6 +127,50 @@ The speed of the site changes a lot: January and February, in 4 parts, had taken
 
 **Price:** if the network fails, the whole month is downloaded again, not a quarter of it.
 
+## The full load
+
+24 months, from January 2024 to December 2025:
+
+| Check | Result |
+|---|---|
+| Trips | 13,306,188 |
+| Each month compared with its CSV file | Same number of trips, for all 24 months |
+| Sum of `trip_total` | $368,559,995.65 |
+| Negative amounts | 0 |
+| Trips without a total | 29,471 (0.2%) |
+| Trips without an end | 271 |
+| Trips without a taxi | 11 |
+| Companies, payment types, taxis | 46, 8, 3,676 |
+| Size of `trips` | 2,065 MB, plus 1,417 MB of indexes |
+
+The open question of the [final schema](stage-1-schema.md#open-questions) about negative amounts is closed: no month was rejected by a `CHECK`.
+
+### The load slows down as the table grows
+
+Loading 23 months, without the downloads, took 24 minutes. The months are in the order they were loaded:
+
+| Month | Trips already in the table | Time | Trips per second |
+|---|---|---|---|
+| 2025-02 | 424,927 | 29.9 s | 15,046 |
+| 2025-06 | 2,667,185 | 47.7 s | 13,549 |
+| 2025-12 | 6,273,239 | 60.4 s | 9,149 |
+| 2024-06 | 9,381,502 | 81.0 s | 7,509 |
+| 2024-12 | 12,802,157 | 84.8 s | 5,944 |
+
+The likely cause is the index on `trip_id`:
+
+- **Loading January again, with 0 new trips, went from 10-13 seconds to 43.5.** Nothing is inserted, so the extra time is mostly spent checking whether each trip already exists.
+- **The index no longer fits in memory.** It takes 1,132 MB, and PostgreSQL keeps 128 MB of pages in its own cache (`shared_buffers`).
+- **`trip_id` is random.** Consecutive trips fall in distant points of the index, so each check may need a different page. The index on `id` grows in order, and always writes at the end.
+- **The two `count(*)` in `run.py` are not the cause.** On the full table each one takes 1-1.5 seconds.
+
+This is a deduction, not a proof: the proof would be the same load without the index.
+
+### Surprises in the data
+
+- **Very high totals.** 1,376 trips cost more than $1,000, up to $9,999.75. Some may be typing errors. The constraints accept them, but averages and maximums must be read with care.
+- **A gap in the ids.** Payment types go from 1 to 7, then `Prepaid` has id 115. PostgreSQL takes the next number before it finds out that the name already exists. `ON CONFLICT DO NOTHING` discards the row, but the number is used. Generated ids are unique, not consecutive.
+
 ## `INSERT` and `COPY` compared
 
 The first 4,000 trips of January 2025, loaded into an empty table with the same columns as `trips_raw`, without indexes or constraints. Median of 3 runs:
@@ -153,14 +207,42 @@ At the same speed, 13 million trips would take about 13 hours with A, 2 hours an
 - **Settings from the environment.** The password is never in the code, and Docker Compose and the script read the same `.env`. If a variable is missing, `os.environ["..."]` stops the script with a `KeyError` that names it.
 - **`uv.lock` is committed.** Everyone installs the same versions, for the same reason the PostgreSQL image is pinned.
 
-## Next steps
+## Questions and answers
 
-- [x] Load a sample of 4,000 trips with `INSERT`, with one commit per row and with a single commit.
-- [x] Load the same sample with `COPY` and compare the times.
-- [x] Load one month from the command line, safely repeatable.
-- [ ] Check the other months for negative amounts, which the `CHECK` constraints would reject.
-- [ ] Load 2024 and 2025.
+Try to answer out loud before reading.
 
-In the next branch, `stage-1/slow-queries`:
+**1. Why is one commit per row so slow?**
+At every commit PostgreSQL waits until the change is safely on disk. With 4,000 rows it waits 4,000 times instead of once.
+
+**2. With a single commit, why is `COPY` still much faster than `INSERT`?**
+Python sends each `INSERT` and waits for the reply. `COPY` sends all the rows in a stream, and PostgreSQL runs one command.
+
+**3. Why not `COPY` directly into `trips`?**
+The CSV has names where `trips` has ids, and `COPY` cannot transform the data. It also has no `ON CONFLICT`: one trip already loaded would stop everything.
+
+**4. What is the difference between ELT and ETL?**
+In ELT the raw data enters the database first, and is transformed there. In ETL it is transformed before, outside the database.
+
+**5. The load fails halfway. What is in `trips_raw`?**
+The previous month, as before. `TRUNCATE`, `COPY` and the transformation are in one transaction, and in PostgreSQL `TRUNCATE` can be rolled back too.
+
+**6. Why is the download outside the transaction?**
+Otherwise `trips_raw` would stay locked while the script waits for the network.
+
+**7. Why is the file downloaded as `.partial` and renamed at the end?**
+`run.py` skips the download if the CSV exists. Without the temporary name, a download cut halfway would be taken for a complete month.
+
+**8. Why is the end of the month excluded, with `<` and not `<=`?**
+A trip that starts on March 1 at 00:00 belongs to March. With `<=` it would be in both files.
+
+**9. Why does the load slow down as the table grows?**
+For each trip PostgreSQL checks the index on `trip_id`, which is random and much larger than the cache. More and more pages must be read from outside it.
+
+**10. Why does `Prepaid` have id 115 if there are only 8 payment types?**
+Rows discarded by `ON CONFLICT` still use a number. A gap does not mean that a row is missing.
+
+## Next branch
+
+In `stage-1/slow-queries`:
 
 - [ ] Delete `compare_loads.py` and the `load_test` table. The experiment is finished, and its results stay in this file: remove only the command that runs it.

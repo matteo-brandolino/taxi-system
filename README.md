@@ -54,4 +54,4 @@ Five tables with keys and constraints, filled from the raw table: [choices, comm
 
 ## Stage 1: load trips with Python
 
-In progress. A Python script that will load 2024 and 2025: [commands and choices](docs/stage-1-load-trips.md).
+13.3 million trips, two full years, loaded with an extract, load and transform process: [commands, choices and measurements](docs/stage-1-load-trips.md).
