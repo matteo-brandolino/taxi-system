@@ -6,7 +6,7 @@ This branch loads one real month, January 2025, into a raw table. The goal is to
 
 | File | Purpose |
 |---|---|
-| `elt/extract.py` | Downloads one month of trips into `data/`, as 4 CSV files |
+| `elt/1-extract.py` | Downloads one month of trips into `data/`, as a CSV file |
 | `schema.sql` | Creates `trips_raw`: the 15 CSV columns, in the same order, with no constraints |
 
 ## Commands
@@ -16,7 +16,7 @@ Run them from the root of the repository, in this order. They use the user and d
 ### 1. Download the month
 
 ```bash
-uv run elt/extract.py 2025-01
+uv run elt/1-extract.py 2025-01
 ```
 
 ### 2. Start the database
@@ -36,7 +36,7 @@ Expected: `CREATE TABLE`
 ### 4. Try with 1,000 trips
 
 ```bash
-head -n 1001 data/2025-01-a.csv | docker compose exec -T postgres \
+head -n 1001 data/2025-01.csv | docker compose exec -T postgres \
   psql -U taxi -d taxi -c "\copy trips_raw from stdin csv header"
 ```
 
@@ -53,20 +53,11 @@ Expected: `TRUNCATE TABLE`. Without this step, the first 1,000 trips would be lo
 ### 6. Load the whole month
 
 ```bash
-for f in data/2025-01-*.csv; do
-  cat "$f" | docker compose exec -T postgres \
-    psql -U taxi -d taxi -c "\copy trips_raw from stdin csv header"
-done
+docker compose exec -T postgres \
+  psql -U taxi -d taxi -c "\copy trips_raw from stdin csv header" < data/2025-01.csv
 ```
 
-Expected:
-
-```text
-COPY 98375
-COPY 114204
-COPY 111590
-COPY 100758
-```
+Expected: `COPY 424927`
 
 ### 7. Check the result
 
@@ -105,7 +96,7 @@ The other five columns have no missing values in this month.
 ### Loading
 
 - **`\copy` matches columns by position, not by name.** Extra columns such as `id` or `created_at` would shift every value, unless the command lists the columns.
-- **Each file needs its own `\copy`.** `header` skips only the first line of the input. If the files were joined, the second header would be read as a trip and fail on the timestamp column.
+- **Each file needs its own `\copy`.** `header` skips only the first line of the input. If two files were joined as they are, the second header would be read as a trip and fail on the timestamp column.
 - **The container cannot see the files on the host.** `<` and `|` send their content to `psql` through standard input, and `-T` turns off the interactive terminal.
 
 ### Reading the data

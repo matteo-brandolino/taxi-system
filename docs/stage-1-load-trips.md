@@ -8,10 +8,11 @@ One month can now be downloaded and loaded with one command. The comparison is d
 
 | File | Purpose |
 |---|---|
-| `elt/extract.py` | **E**xtract: downloads one month into `data/`, as 4 CSV files |
-| `elt/load.py` | **L**oad: copies the files into `trips_raw`, unchanged |
-| `elt/transform.sql` | **T**ransform: turns `trips_raw` into the final tables |
+| `elt/1-extract.py` | **E**xtract: downloads one month into `data/`, as a CSV file |
+| `elt/2-load.py` | **L**oad: copies the file into `trips_raw`, unchanged |
+| `elt/3-transform.sql` | **T**ransform: turns `trips_raw` into the final tables |
 | `elt/run.py` | Runs the three steps in order, for one month |
+| `reference/areas.csv` | The 77 area names, loaded once with the [final schema](stage-1-schema.md#2-load-the-area-names) |
 | `compare_loads.py` | Measures three ways of loading the same 4,000 trips |
 | `pyproject.toml`, `uv.lock` | Python version and dependencies, with the exact versions locked |
 | `.env.example` | Now also contains `POSTGRES_HOST` |
@@ -40,9 +41,9 @@ docker compose up -d --wait
 uv run --env-file .env elt/run.py 2025-01
 ```
 
-Expected on an empty `trips` table: `424927 trips in the files, 424927 new`. If the month is already loaded: `0 new`.
+Expected on an empty `trips` table: `424927 trips in the file, 424927 new`. If the month is already loaded: `0 new`.
 
-It downloads the files only if one of them is missing. On the first run, `uv` also creates the virtual environment and installs the dependencies.
+It downloads the file only if it is missing. On the first run, `uv` also creates the virtual environment and installs the dependencies.
 
 `--env-file .env` goes before the file name: anything after `elt/run.py` is passed to the script as an argument.
 
@@ -51,7 +52,7 @@ It downloads the files only if one of them is missing. On the first run, `uv` al
 Useful to look at the data before loading it. It does not need the database:
 
 ```bash
-uv run elt/extract.py 2025-01
+uv run elt/1-extract.py 2025-01
 ```
 
 ### 5. Compare `INSERT` and `COPY`
@@ -60,7 +61,7 @@ uv run elt/extract.py 2025-01
 uv run --env-file .env compare_loads.py
 ```
 
-It takes about 50 seconds, and needs `data/2025-01-a.csv`. It writes only to its own table, `load_test`, which can be deleted afterwards:
+It takes about 50 seconds, and needs `data/2025-01.csv`. It writes only to its own table, `load_test`, which can be deleted afterwards:
 
 ```bash
 docker compose exec -T postgres psql -U taxi -d taxi -c "DROP TABLE load_test;"
@@ -69,20 +70,20 @@ docker compose exec -T postgres psql -U taxi -d taxi -c "DROP TABLE load_test;"
 ## How a month is loaded
 
 ```text
-Chicago  --extract.py-->  CSV files  --load.py-->  trips_raw  --transform.sql-->  trips
+Chicago  --1-extract-->  CSV file  --2-load-->  trips_raw  --3-transform-->  trips
 ```
 
 This order is called ELT: extract, load, transform. The data enters the database as it is, and SQL transforms it there. In ETL the transformation comes before the load, outside the database.
 
 `elt/run.py` coordinates the steps:
 
-1. **Extract:** download the 4 files of the month, if they are not in `data/` yet.
-2. **Load:** empty `trips_raw`, then `COPY` the files into it.
-3. **Transform:** run `elt/transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates.
+1. **Extract:** download the file of the month, if it is not in `data/` yet.
+2. **Load:** empty `trips_raw`, then `COPY` the file into it.
+3. **Transform:** run `elt/3-transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates.
 4. Commit, and print how many trips are new.
 
 - **Why `trips_raw` is still needed.** The CSV contains names, `trips` contains ids, and `COPY` cannot transform the data. A table used as an intermediate stop is called a staging table.
-- **`trips_raw` holds one month at a time.** Otherwise `elt/transform.sql` would read all the previous months again at every load. The original data stays in the CSV files.
+- **`trips_raw` holds one month at a time.** Otherwise `elt/3-transform.sql` would read all the previous months again at every load. The original data stays in the CSV files.
 - **Load and transform share one transaction.** If either fails, everything goes back to how it was, `trips_raw` included.
 - **`HEADER MATCH`.** `COPY` matches columns by position, so it first checks that the names in the file are the ones of the table.
 - **Extract stays outside the transaction.** The database does not wait for the network, and a month can be loaded again without downloading it again.
@@ -96,7 +97,25 @@ This order is called ELT: extract, load, transform. The data enters the database
 | January a second time | 0 new trips |
 | A month that is not in `data/` | Calls the extract step first |
 | A trip with a negative fare | The load fails, and no table changes |
-| January downloaded with the new script | Same rows as the files from the bash script |
+| January downloaded with the Python script | Same rows as the files from the first load |
+| A download that reaches the limit of the site | Stops, and does not create the CSV file |
+
+### Why one file per month
+
+The first version split each month into 4 parts, downloaded at the same time, because it was expected to be faster. The measurements did not confirm it:
+
+| Period | Download | Trips | Time | Trips per second |
+|---|---|---|---|---|
+| March 3-6, 2025 | single | 81,406 | 21.5 s | 3,784 |
+| March 10-13, 2025 | 4 parts | 77,642 | 35.8 s | 2,171 |
+| March 17-20, 2025 | 4 parts | 91,220 | 26.9 s | 3,395 |
+| March 24-27, 2025 | single | 70,417 | 14.1 s | 4,983 |
+| April 2025 | 4 parts | 577,814 | 125.3 s | 4,610 |
+| May 2025 | single | 651,900 | 71.5 s | 9,115 |
+
+The speed of the site changes a lot: January and February, in 4 parts, had taken 42 and 50 seconds. These few runs do not prove that a single download is always faster, but nothing shows that splitting helps, and one file is simpler to follow: no parts, no parallel downloads, no check that all the parts are there.
+
+**Price:** if the network fails, the whole month is downloaded again, not a quarter of it.
 
 ## `INSERT` and `COPY` compared
 
@@ -126,7 +145,7 @@ At the same speed, 13 million trips would take about 13 hours with A, 2 hours an
 
 ### The limit of `COPY`
 
-`COPY` has no `ON CONFLICT`: one row that breaks a constraint makes the whole load fail. This is why the trips go first into `trips_raw`, which has no constraints, and then `elt/transform.sql` cleans them and skips the duplicates.
+`COPY` has no `ON CONFLICT`: one row that breaks a constraint makes the whole load fail. This is why the trips go first into `trips_raw`, which has no constraints, and then `elt/3-transform.sql` cleans them and skips the duplicates.
 
 ## Choices
 
