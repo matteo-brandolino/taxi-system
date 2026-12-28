@@ -7,7 +7,7 @@ This branch turns the raw table of the [first load](stage-1-first-load.md) into 
 | File | Purpose |
 |---|---|
 | `schema.sql` | Creates `trips_raw` and the five final tables |
-| `load_trips.sql` | Fills the final tables from `trips_raw`, and can be run again safely |
+| `elt/3-transform.sql` | Fills the final tables from `trips_raw`, and can be run again safely |
 
 The work followed five steps: look at the data, choose the key, choose the constraints, split the tables, then load and measure.
 
@@ -41,12 +41,11 @@ sed -n '/^-- Final schema/,$p' schema.sql | docker compose exec -T postgres \
 
 ### 2. Load the area names
 
-They are not in the trips file, so they come from a separate dataset:
+They are not in the trips file, so they come from [a separate dataset](https://data.cityofchicago.org/resource/igwz-8jzy.csv?$select=area_numbe,community). The file is in the repository, because it is small (77 rows) and does not change every month like the trips:
 
 ```bash
-curl -fsS -o data/areas.csv 'https://data.cityofchicago.org/resource/igwz-8jzy.csv?$select=area_numbe,community'
 docker compose exec -T postgres psql -U taxi -d taxi \
-  -c "\copy areas from stdin csv header" < data/areas.csv
+  -c "\copy areas from stdin csv header" < reference/areas.csv
 ```
 
 Expected: `COPY 77`. Run it once: unlike the next step, it fails if the areas are already there.
@@ -55,7 +54,7 @@ Expected: `COPY 77`. Run it once: unlike the next step, it fails if the areas ar
 
 ```bash
 docker compose exec -T postgres psql -U taxi -d taxi \
-  -v ON_ERROR_STOP=1 --single-transaction < load_trips.sql
+  -v ON_ERROR_STOP=1 --single-transaction < elt/3-transform.sql
 ```
 
 Expected on the first run: 39 companies, 7 payment types, 2,475 taxis, 424,927 trips. On a second run: `INSERT 0 0` four times.
@@ -173,7 +172,7 @@ The data was safe, but February would fail too, because the same companies work 
 | Every trip compared with its raw version | No differences, apart from the two corrections |
 | Trips without a taxi | 1, the one with `NA` |
 | Trips without an end | 6: 5 already missing, 1 corrected |
-| Second run of `load_trips.sql` | 0 new rows |
+| Second run of `elt/3-transform.sql` | 0 new rows |
 | 1,000 trips deleted, then a new run (rolled back) | Exactly 1,000 inserted |
 
 ## Before and after
@@ -231,7 +230,7 @@ No. The comparison with `NULL` is unknown, and a `CHECK` rejects only what is fa
 **10. What would happen with `JOIN` instead of `LEFT JOIN`?**
 The trip with taxi `NA` would disappear without any error: 424,926 trips instead of 424,927. This is why we compare the counts after every load.
 
-**11. What happens if `load_trips.sql` runs twice?**
+**11. What happens if `elt/3-transform.sql` runs twice?**
 Nothing changes: existing rows are skipped and each `INSERT` reports 0 rows. Without `ON CONFLICT`, the first table, `companies`, would stop the load.
 
 **12. Why did the search by `trip_id` become so fast?**

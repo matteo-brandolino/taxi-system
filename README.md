@@ -51,3 +51,7 @@ One real month of trips in a raw table: [commands and notes](docs/stage-1-first-
 ## Stage 1: final schema
 
 Five tables with keys and constraints, filled from the raw table: [choices, commands and measurements](docs/stage-1-schema.md).
+
+## Stage 1: load trips with Python
+
+13.3 million trips, two full years, loaded with an extract, load and transform process: [commands, choices and measurements](docs/stage-1-load-trips.md).
