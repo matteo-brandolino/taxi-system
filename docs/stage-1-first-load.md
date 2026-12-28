@@ -6,7 +6,7 @@ This branch loads one real month, January 2025, into a raw table. The goal is to
 
 | File | Purpose |
 |---|---|
-| `download_trips.sh` | Downloads one month of trips into `data/`, as 4 CSV files |
+| `download_trips.py` | Downloads one month of trips into `data/`, as 4 CSV files |
 | `schema.sql` | Creates `trips_raw`: the 15 CSV columns, in the same order, with no constraints |
 
 ## Commands
@@ -16,7 +16,7 @@ Run them from the root of the repository, in this order. They use the user and d
 ### 1. Download the month
 
 ```bash
-bash download_trips.sh 2025-01
+uv run download_trips.py 2025-01
 ```
 
 ### 2. Start the database
