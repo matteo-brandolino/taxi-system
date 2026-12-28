@@ -51,3 +51,7 @@ One real month of trips in a raw table: [commands and notes](docs/stage-1-first-
 ## Stage 1: final schema
 
 Five tables with keys and constraints, filled from the raw table: [choices, commands and measurements](docs/stage-1-schema.md).
+
+## Stage 1: load trips with Python
+
+In progress. A Python script that will load 2024 and 2025: [commands and choices](docs/stage-1-load-trips.md).
