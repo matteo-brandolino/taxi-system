@@ -1,4 +1,4 @@
--- Fills the final tables from trips_raw. Load areas first (see data/areas.csv).
+-- Transform: fills the final tables from trips_raw. Load areas first (see data/areas.csv).
 -- Safe to run again: rows that already exist are skipped.
 -- Check the INSERT counts: 0 new trips means the data was already loaded.
 

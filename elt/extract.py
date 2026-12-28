@@ -1,6 +1,6 @@
-"""Downloads one month of Chicago taxi trips into data/, as 4 CSV files.
+"""Extract: downloads one month of Chicago taxi trips into data/, as 4 CSV files.
 
-Usage: uv run download_trips.py 2025-01
+Usage: uv run elt/extract.py 2025-01
 """
 
 import gzip
@@ -32,6 +32,11 @@ def split_month(month):
     return list(zip("abcd", days, days[1:]))
 
 
+def month_files(month):
+    """Returns the 4 paths of a month, downloaded or not."""
+    return [Path("data") / f"{month}-{part}.csv" for part, _, _ in split_month(month)]
+
+
 def download_part(month, part, start, end):
     query = urlencode({
         "$select": COLUMNS,
@@ -56,25 +61,28 @@ def download_part(month, part, start, end):
             time.sleep(2 * attempt)
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit("Usage: uv run download_trips.py 2025-01")
-    month = sys.argv[1]
-    try:
-        parts = split_month(month)
-    except ValueError:
-        sys.exit(f"Not a month: {month}. Use the format 2025-01")
-
+def extract_month(month):
+    parts = split_month(month)
     Path("data").mkdir(exist_ok=True)
-    start = time.perf_counter()
     # The 4 parts are downloaded at the same time
     with ThreadPoolExecutor() as pool:
         downloads = [pool.submit(download_part, month, *part) for part in parts]
         for download in downloads:
             path = download.result()  # raises the error, if the download failed
             print(f"{path}: {path.stat().st_size / 1_000_000:.0f} MB")
-    print(f"{month}: done in {time.perf_counter() - start:.0f} s")
+
+
+def read_month(usage):
+    """Returns the month written on the command line, or stops with a message."""
+    if len(sys.argv) != 2:
+        sys.exit(f"Usage: {usage}")
+    month = sys.argv[1]
+    try:
+        split_month(month)
+    except ValueError:
+        sys.exit(f"Not a month: {month}. Use the format 2025-01")
+    return month
 
 
 if __name__ == "__main__":
-    main()
+    extract_month(read_month("uv run elt/extract.py 2025-01"))
