@@ -8,7 +8,7 @@ from itertools import islice
 
 import psycopg
 
-SAMPLE_FILE = "data/2025-01-a.csv"
+SAMPLE_FILE = "data/2025-01.csv"
 SAMPLE_SIZE = 4_000
 RUNS = 3
 

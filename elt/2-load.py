@@ -1,4 +1,4 @@
-"""Load: copies the CSV files of one month into trips_raw, without changing them.
+"""Load: copies the CSV file of one month into trips_raw, without changing it.
 
 Used by run.py, which also decides when to commit.
 """
@@ -9,14 +9,9 @@ CHUNK_SIZE = 1024 * 1024  # 1 MB
 COPY = "COPY trips_raw FROM STDIN WITH (FORMAT csv, HEADER MATCH)"
 
 
-def copy_file(cur, path):
+def load_file(cur, path):
+    # trips_raw holds one month at a time
+    cur.execute("TRUNCATE trips_raw")
     with path.open("rb") as f, cur.copy(COPY) as copy:
         while chunk := f.read(CHUNK_SIZE):
             copy.write(chunk)
-
-
-def load_files(cur, files):
-    # trips_raw holds one month at a time
-    cur.execute("TRUNCATE trips_raw")
-    for path in files:
-        copy_file(cur, path)
