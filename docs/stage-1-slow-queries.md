@@ -15,6 +15,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 |---|---|---|---|
 | [1. Last 20 trips of a taxi](#query-1-last-20-trips-of-a-taxi) | 833 ms | 0.36 ms | Index on `(taxi_id, trip_start_timestamp, id)` |
 | [2. Revenue by company in a day](#query-2-revenue-by-company-in-a-day) | 1,121 ms | 61 ms | Index on `(trip_start_timestamp)` |
+| [3. Trips from O'Hare by payment type](#query-3-trips-from-ohare-by-payment-type) | 30 ms | - | None: the index of query 2 is enough |
 
 ## How it was measured
 
@@ -115,6 +116,32 @@ A BRIN index stores only the minimum and maximum value of each block of 128 page
 | Time | 35 ms | 59 ms |
 
 **Choice: the B-tree, for now.** It is faster, and the BRIN is not even used while the index of query 1 exists: the planner prefers the skip scan. To be checked again after `stage-1/partitioning`.
+
+## Query 3: trips from O'Hare by payment type
+
+File: `queries/03-ohare-trips-by-payment-type.sql`
+
+Trips that started from O'Hare (area 76) on June 12, 2025: 5,063, of which 22 without a total.
+
+It takes about 30 ms (two runs: 32 and 27) with the indexes that already exist. In the plan, the two conditions are in different places:
+
+- **`Index Cond`: the day.** The index of query 2 finds the 26,516 trips of June 12.
+- **`Filter`: the area.** It is not in the index, so PostgreSQL reads all those trips and discards 21,453 of them.
+
+### Would an index on the area help?
+
+An index on `(pickup_area_id, trip_start_timestamp)` finds only the right trips. Tested in a transaction, then cancelled. Median of 10 runs, in the same session:
+
+| | `(trip_start_timestamp)` | `(pickup_area_id, trip_start_timestamp)` |
+|---|---|---|
+| Trips read and discarded | 21,453 | 0 |
+| Pages read | 657 | 546 |
+| Time | 15 ms | 8 ms |
+| Index size | 90 MB, already there | 140 MB more |
+
+**Choice: no new index.** It would save 7 ms and cost 140 MB, plus one more index to update at every `INSERT`.
+
+**No trips are discarded, but the pages are almost the same.** The trips of a day are close together, and those from O'Hare are spread among them: 525 pages out of 527 contain at least one.
 
 ## Questions and answers
 
