@@ -65,3 +65,6 @@ CREATE INDEX trips_taxi_id_start_idx ON trips (taxi_id, trip_start_timestamp, id
 
 -- The trips of a day or of any other period
 CREATE INDEX trips_start_idx ON trips (trip_start_timestamp);
+
+-- The very expensive trips, 1 in 10,000: a partial index contains only them
+CREATE INDEX trips_expensive_idx ON trips (trip_total) WHERE trip_total > 1000;
