@@ -16,6 +16,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [1. Last 20 trips of a taxi](#query-1-last-20-trips-of-a-taxi) | 833 ms | 0.36 ms | Index on `(taxi_id, trip_start_timestamp, id)` |
 | [2. Revenue by company in a day](#query-2-revenue-by-company-in-a-day) | 1,121 ms | 61 ms | Index on `(trip_start_timestamp)` |
 | [3. Trips from O'Hare by payment type](#query-3-trips-from-ohare-by-payment-type) | 30 ms | - | None: the index of query 2 is enough |
+| [4. Trips over $1,000](#query-4-trips-over-1000) | 1,628 ms | 41 ms | Partial index on `(trip_total)` |
 
 ## How it was measured
 
@@ -142,6 +143,39 @@ An index on `(pickup_area_id, trip_start_timestamp)` finds only the right trips.
 **Choice: no new index.** It would save 7 ms and cost 140 MB, plus one more index to update at every `INSERT`.
 
 **No trips are discarded, but the pages are almost the same.** The trips of a day are close together, and those from O'Hare are spread among them: 525 pages out of 527 contain at least one.
+
+## Query 4: trips over $1,000
+
+File: `queries/04-very-expensive-trips.sql`
+
+1,376 trips out of 13.3 million, 1 in 10,000, with the names of the company and of the two areas.
+
+- **`areas` is joined twice**, with two aliases: one for the pickup and one for the dropoff.
+- **`LEFT JOIN` matters here.** 401 of these trips have at least one area missing: a normal `JOIN` would drop 29% of them without any error.
+
+### Before and after
+
+| | No index | Full index on `(trip_total, id)` | Partial index on `(trip_total)` |
+|---|---|---|---|
+| Pages read | 264,270 | 1,458 | 1,448 |
+| Time | 1,628 ms | 41 ms | 41 ms |
+| Index size | - | 400 MB | 48 kB |
+
+Median of 5 runs for the first two columns, 7 for the last. The full index was tested in a transaction, then cancelled.
+
+### Choices
+
+- **A partial index.** `CREATE INDEX ... WHERE trip_total > 1000` contains only the trips we look for. It is as fast as the full one, and most `INSERT`s do not touch it.
+- **Its limit:** it works only if the filter of the query is inside its own. With `trip_total > 2000` PostgreSQL uses it, with `> 500` it goes back to reading the whole table.
+- **No `id` in the index.** PostgreSQL sorted the 1,376 rows again even when it was there.
+
+### What the plans show
+
+- **The estimate is wrong by 46 times:** 63,378 trips expected, 1,376 found. `ANALYZE` divides the totals into 100 ranges with about the same number of trips, and the last one goes from $116.50 to $8,002.50. The planner imagines them spread evenly, but almost all are near the bottom.
+- **Finding the trips takes about 1 ms out of 41.** The wrong estimate makes the plan look expensive, so PostgreSQL starts more processes and the JIT compiler. Without JIT the query takes 34 ms.
+- **A slow node is not always slow because of its rows.** Reading the 46 companies seems to take 24 ms: most likely it is the time to compile, counted in the first node that runs.
+
+The 5 most expensive trips all cost $9,999.75 and belong to the same company. It looks like a limit of the meter or an error, but the data does not prove it.
 
 ## Questions and answers
 
