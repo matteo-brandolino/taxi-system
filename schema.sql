@@ -57,3 +57,8 @@ CREATE TABLE trips (
     trip_total           DECIMAL(10, 2) CHECK (trip_total >= 0),
     CHECK (trip_end_timestamp >= trip_start_timestamp)
 );
+
+-- Indexes. Measurements in docs/stage-1-slow-queries.md
+
+-- The last trips of a taxi: the trips are already in order, so there is no sort
+CREATE INDEX trips_taxi_id_start_idx ON trips (taxi_id, trip_start_timestamp, id);
