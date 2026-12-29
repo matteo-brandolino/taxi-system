@@ -14,6 +14,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | Query | Before | After | Change |
 |---|---|---|---|
 | [1. Last 20 trips of a taxi](#query-1-last-20-trips-of-a-taxi) | 833 ms | 0.36 ms | Index on `(taxi_id, trip_start_timestamp, id)` |
+| [2. Revenue by company in a day](#query-2-revenue-by-company-in-a-day) | 1,121 ms | 61 ms | Index on `(trip_start_timestamp)` |
 
 ## How it was measured
 
@@ -71,6 +72,50 @@ LIMIT 5;
 - **The index on `taxi_id` was deleted.** The new one starts with the same column, so it can also find all the trips of a taxi.
 - **Price: 515 MB.** An index on `taxi_id` alone stores repeated values once per group of rows. With `id` every entry is different, so nothing can be grouped.
 
+## Query 2: revenue by company in a day
+
+File: `queries/02-revenue-by-company-in-a-day.sql`
+
+Trips and revenue of each company on June 12, 2025: 26,516 trips out of 13.3 million.
+
+### Writing the query
+
+- **A range, not `trip_start_timestamp::date`.** The index contains full timestamps. With a conversion on the column, a normal index on it cannot be used.
+- **No filter on missing totals.** 50 trips of that day have no total. `sum()` already skips them, while `WHERE trip_total IS NOT NULL` would also remove them from the count.
+- **`AND` comes before `OR`.** The first version ended with `... AND trip_total IS NOT NULL OR trip_total < 0`, which also asks for the negative trips of every other day. The result was right only because the `CHECK` allows no negative amounts.
+
+### Before and after
+
+| | No useful index | Index of query 1 | `(trip_start_timestamp)` |
+|---|---|---|---|
+| Scan | `Parallel Seq Scan` | `Bitmap Heap Scan` | `Index Scan` |
+| Index searches | - | 3,658 | 1 |
+| Pages read | about 264,000 | 15,524 | 713 |
+| Time | 1,121 ms | 83 ms | 61 ms |
+| Index size | - | 515 MB, already there | 90 MB |
+
+The three times of the last column were far apart: 54, 61 and 88 ms. Measured again later, one after the other, the index of query 1 took 64 ms (median of 5) and the new one 35 ms (median of 10). The pages do not depend on the moment, so they are the safer comparison.
+
+The first column was measured inside a transaction, with `DROP INDEX` and then `ROLLBACK`. This locks the table, reads included, until the transaction ends: fine on a local database, not in production.
+
+### What the plans show
+
+- **PostgreSQL 18 can use an index without its first column.** It jumps from one taxi to the next and looks for June 12 in each of them: 3,658 searches. This is called a skip scan, and it works because there are only 3,676 taxis.
+- **The gain is smaller than in query 1.** The 26,516 trips must be read and added up in any case.
+- **The trips of a day are close together.** They are in 527 pages, about 50 per page. The trips of one taxi are about one per page.
+
+### A much smaller index: BRIN
+
+A BRIN index stores only the minimum and maximum value of each block of 128 pages. It works when close rows have close values, as here. Tested in a transaction, then cancelled:
+
+| | B-tree | BRIN |
+|---|---|---|
+| Size | 90 MB | 88 kB |
+| Pages of `trips` read | 527 | 1,024 |
+| Time | 35 ms | 59 ms |
+
+**Choice: the B-tree, for now.** It is faster, and the BRIN is not even used while the index of query 1 exists: the planner prefers the skip scan. To be checked again after `stage-1/partitioning`.
+
 ## Questions and answers
 
 Try to answer out loud before reading.
@@ -80,3 +125,12 @@ Try to answer out loud before reading.
 
 **2. Are 515 MB too many for one index?**
 It depends on how often the query runs. For a monthly report, 833 ms are fine and the index is not worth it. For a screen that opens all the time, such as "my last trips", it is. Disk space is the smaller cost: every `INSERT` must also update the index, and the pages in use take space in the cache. The indexes on `trips` now take 1,931 MB, almost as much as the table (2,065 MB).
+
+**3. Would the index on the time help to add up the revenue of all of 2025?**
+No. That is 6,825,838 trips, 51% of the table, and the index does not contain the amounts, so the trips must be read from the table anyway. PostgreSQL chooses the `Parallel Seq Scan`: 1,694 ms, against 1,926 ms when it is forced to use the index, even though the index halves the pages (141,195 instead of 264,233). A sequential scan is a problem only when it reads everything to keep a few rows.
+
+**4. The index of query 1 also helps query 2. Why keep the one on the time?**
+It reads 713 pages instead of 15,524, and takes about half the time. It costs 90 MB and one more index to update at every `INSERT`. It is useful, not essential, so the final decision comes after the 10 queries, looking at `idx_scan` in `pg_stat_user_indexes`. The index of query 1 is essential: without it, that query goes back to hundreds of milliseconds.
+
+**5. Can an index with `idx_scan` at 0 always be deleted?**
+No. The one on `trip_id` prevents duplicates, even if no query uses it to search.
