@@ -62,3 +62,6 @@ CREATE TABLE trips (
 
 -- The last trips of a taxi: the trips are already in order, so there is no sort
 CREATE INDEX trips_taxi_id_start_idx ON trips (taxi_id, trip_start_timestamp, id);
+
+-- The trips of a day or of any other period
+CREATE INDEX trips_start_idx ON trips (trip_start_timestamp);
