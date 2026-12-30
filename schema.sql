@@ -71,8 +71,8 @@ CREATE INDEX trips_expensive_idx ON trips (trip_total) WHERE trip_total > 1000;
 
 -- Materialized views. They do not update by themselves: elt/3-transform.sql refreshes them at every load
 
--- The revenue of each month: 24 rows instead of 13.3 million trips to add up every time
-CREATE MATERIALIZED VIEW monthly_revenue AS
-SELECT date_trunc('month', trip_start_timestamp) AS month, sum(trip_total) AS revenue
+-- Trips and revenue of each day: 731 rows instead of 13.3 million trips to add up every time
+CREATE MATERIALIZED VIEW daily_totals AS
+SELECT date_trunc('day', trip_start_timestamp) AS day, count(*) AS trips, sum(trip_total) AS revenue
 FROM trips
-GROUP BY month;
+GROUP BY day;

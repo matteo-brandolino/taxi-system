@@ -1,10 +1,15 @@
 -- Revenue of each month and its change in percent from the previous month.
--- It reads the materialized view monthly_revenue, defined in schema.sql.
+-- It adds up the days of the materialized view daily_totals, defined in schema.sql.
 -- The first month has no previous one: its change is NULL, not 0.
 
-WITH with_previous AS (
+WITH monthly AS (
+    SELECT date_trunc('month', day) AS month, sum(revenue) AS revenue
+    FROM daily_totals
+    GROUP BY month
+),
+with_previous AS (
     SELECT month, revenue, lag(revenue) OVER (ORDER BY month) AS previous_revenue
-    FROM monthly_revenue
+    FROM monthly
 )
 SELECT
     to_char(month, 'YYYY-MM') AS month,

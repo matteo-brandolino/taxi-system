@@ -46,4 +46,4 @@ LEFT JOIN payment_types p ON p.name = r.payment_type
 ON CONFLICT (trip_id) DO NOTHING;
 
 -- Last, because it reads the new trips. In the same transaction: if it fails, the trips go back too.
-REFRESH MATERIALIZED VIEW monthly_revenue;
+REFRESH MATERIALIZED VIEW daily_totals;
