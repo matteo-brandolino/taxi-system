@@ -59,3 +59,7 @@ Five tables with keys and constraints, filled from the raw table: [choices, comm
 ## Stage 1: slow queries
 
 10 analysis queries on the full table, 6 of them made faster, measured before and after each change: [plans, choices and measurements](docs/stage-1-slow-queries.md).
+
+## Stage 1: partitions by month
+
+The same queries on a copy of the table divided by month, and why the original stays as it is: [measurements and choice](docs/stage-1-partitioning.md).
