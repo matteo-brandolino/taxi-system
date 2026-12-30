@@ -18,7 +18,8 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [2. Revenue by company in a day](#query-2-revenue-by-company-in-a-day) | 1,121 ms | 61 ms | Index on `(trip_start_timestamp)` |
 | [3. Trips from O'Hare by payment type](#query-3-trips-from-ohare-by-payment-type) | 30 ms | - | None: the index of query 2 is enough |
 | [4. Trips over $1,000](#query-4-trips-over-1000) | 1,628 ms | 41 ms | Partial index on `(trip_total)` |
-| [5. Monthly revenue and its change](#query-5-monthly-revenue-and-its-change) | 3,540 ms | 0.19 ms | Materialized view `monthly_revenue` |
+| [5. Monthly revenue and its change](#query-5-monthly-revenue-and-its-change) | 3,540 ms | 0.65 ms | Materialized view `daily_totals` |
+| [6. Trips per day and moving average](#query-6-trips-per-day-and-moving-average) | 2,464 ms | 1.02 ms | The same materialized view |
 
 ## How it was measured
 
@@ -227,7 +228,7 @@ lag(revenue) OVER (ORDER BY month)
 
 ### Before and after
 
-| | No change | Index on `(trip_start_timestamp) INCLUDE (trip_total)` | Materialized view |
+| | No change | Index on `(trip_start_timestamp) INCLUDE (trip_total)` | Materialized view `monthly_revenue` |
 |---|---|---|---|
 | Scan | `Parallel Seq Scan` | `Parallel Index Only Scan` | `Seq Scan` on the view |
 | Rows read | 13,306,188 | 13,306,188 | 24 |
@@ -246,9 +247,65 @@ Median of 3 runs for the first column, 5 for the others. The index was tested in
 
 ### Choices
 
-- **A materialized view.** It stores the result of the first CTE, so the trips are added up once and not at every read. It is worth it because the data is read more often than it changes: one load a month.
+- **Later replaced by a daily view.** Query 6 needs the trips of each day, so one view, `daily_totals`, now serves both: see [query 6](#query-6-trips-per-day-and-moving-average). This query adds up its days and takes 0.65 ms.
+- **A materialized view.** The first version, `monthly_revenue`, stored the result of the first CTE, so the trips are added up once and not at every read. It is worth it because the data is read more often than it changes: one load a month.
 - **Its price: it does not update by itself.** Without a `REFRESH`, a new month would be missing without any error. `elt/3-transform.sql` now does it at the end of every load, and it takes about 3 seconds.
 - **The `REFRESH` is inside the transaction of the load.** Trips and revenue change together, or nothing changes.
+
+## Query 6: trips per day and moving average
+
+File: `queries/06-trips-moving-average.sql`
+
+The trips of each day, and their average over the last 7 days. Single days go from 5,220 to 27,347 trips. Any 7 days in a row contain each day of the week once, so its effect disappears and the trend is visible.
+
+### Writing the query
+
+- **`count(*)`, not `count(trip_id)`.** `count(trip_id)` skips the `NULL`s. Today the result is the same, but the trips created by our API will have no `trip_id`.
+- **The average goes in the last `SELECT`, not in the CTE that creates `trips`.** The first version had it there and failed with `function avg(trips) does not exist`. The message is strange because `trips` is also the name of the table: without a column `trips`, PostgreSQL tries to average whole rows.
+- **`6 PRECEDING`, not `7`.** The current row is counted too: `7 PRECEDING` makes 8 rows, and one day of the week is counted twice. There is no error, only a wrong average.
+- **A check must be able to fail.** On January 7, 2024 both versions give 11,517.29, because only 6 days come before it. The difference starts on January 8: 11,784.63 with `7`, 12,109.43 with `6`.
+- **The first 6 averages are not complete.** On January 1 it is the average of one day. PostgreSQL uses the rows it finds, without warning.
+
+### How the frame works
+
+```sql
+avg(trips) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)
+```
+
+The frame is the group of rows used for each result. It moves forward one row at a time, which is why the average is called moving. It counts rows, not days: a missing day would stretch it to 8 days. Here all 731 are present.
+
+### Before and after
+
+| | Reading `trips` | `daily_totals` |
+|---|---|---|
+| Scan | `Parallel Index Only Scan` | `Seq Scan` on the view |
+| Rows read | 13,306,188 | 731 |
+| Pages read | 11,637 | 8 |
+| Time | 2,464 ms | 1.02 ms |
+
+Median of 3 runs for the first column, 5 for the second.
+
+### What the plan shows
+
+The plan before the view, from the innermost node to the outermost. Each time includes the nodes below:
+
+| Node | What it does | Rows out | Ends at |
+|---|---|---|---|
+| `Parallel Index Only Scan` | 3 processes read the times from the index | 13,306,188 | 1,347 ms |
+| `Partial HashAggregate` | Each one counts its own trips per day | about 727 each | 2,334 ms |
+| `Sort` | Each one sorts its days | about 727 each | 2,334 ms |
+| `Finalize GroupAggregate` | Joins the 3 partial counts | 731 | 2,366 ms |
+| `WindowAgg` | Calculates the moving average | 731 | 2,382 ms |
+
+- **Where the 13 million are:** `rows=4435396.00 loops=3` is an average per process, so 4,435,396 × 3 = 13,306,188. The other `rows`, next to `cost`, is only the estimate.
+- **The moving average is not the problem.** Reading and counting take almost all the time, the rest less than 50 ms.
+- **Here the index on the time is enough.** Counting needs no amounts, so PostgreSQL never opens the table. Query 5 also needs `trip_total`, which is not in the index.
+
+### Choices
+
+- **One daily view instead of two.** `daily_totals` has the trips and the revenue of each day. The months can be calculated from the days, not the other way round. There is one `REFRESH` to remember, and the trips are read once.
+- **The price is small.** Query 5 goes from 0.19 to 0.65 ms, because it adds up 731 days instead of reading 24 months. The view takes 80 kB, and the `REFRESH` about 3 seconds, as before.
+- **It stores sums and counts, not averages.** Sums can be added up again by month. The average of the daily averages would be wrong, because days with few trips would weigh as much as the others.
 
 ## Questions and answers
 
@@ -274,3 +331,6 @@ A view stores only the query, and runs it again at every read: always up to date
 
 **7. Why is the `REFRESH` inside the transaction of the load?**
 If it fails, the new trips are cancelled too, and everything goes back to how it was. Outside, the trips would already be saved, and the monthly revenue would stay old.
+
+**8. When is an index the right choice, and when a materialized view?**
+An index is for finding a few rows among many, such as the last trips of a taxi. A materialized view is for summarizing many rows into a small result, when the data changes rarely. For the trips in progress right now it would be wrong: the data changes all the time, so it would always be old or always refreshing. There, a partial index on the trips still open fits better.
