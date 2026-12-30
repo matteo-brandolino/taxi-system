@@ -123,7 +123,7 @@ A BRIN index stores only the minimum and maximum value of each block of 128 page
 | Pages of `trips` read | 527 | 1,024 |
 | Time | 35 ms | 59 ms |
 
-**Choice: the B-tree, for now.** It is faster, and the BRIN is not even used while the index of query 1 exists: the planner prefers the skip scan. To be checked again after `stage-1/partitioning`.
+**Choice: the B-tree, for now.** It is faster, and the BRIN is not even used while the index of query 1 exists: the planner prefers the skip scan. The [partitions by month](stage-1-partitioning.md) did not change this choice.
 
 ## Query 3: trips from O'Hare by payment type
 
@@ -465,7 +465,7 @@ Median of 3 runs for the first column, 5 for the others. The result is the same.
 | `trips_start_idx` | 90 MB | Queries 2, 3 and 8 |
 | `trips_expensive_idx` | 48 kB | Query 4 |
 
-**All of them stay.** `trips_start_idx` must be checked again after `stage-1/partitioning`. `idx_scan` alone is not enough to decide: it was 0 for `trips_expensive_idx`, only because query 4 had not run since the counters started.
+**All of them stay.** `trips_start_idx` was checked again with the [partitions by month](stage-1-partitioning.md), and it is still needed. `idx_scan` alone is not enough to decide: it was 0 for `trips_expensive_idx`, only because query 4 had not run since the counters started.
 
 ## Questions and answers
 
