@@ -7,7 +7,8 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | File | Purpose |
 |---|---|
 | `queries/` | One file per query |
-| `schema.sql` | Now also contains the indexes worth keeping |
+| `schema.sql` | Now also contains the indexes worth keeping and a materialized view |
+| `elt/3-transform.sql` | Now also refreshes the materialized view |
 
 ## Results
 
@@ -17,6 +18,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [2. Revenue by company in a day](#query-2-revenue-by-company-in-a-day) | 1,121 ms | 61 ms | Index on `(trip_start_timestamp)` |
 | [3. Trips from O'Hare by payment type](#query-3-trips-from-ohare-by-payment-type) | 30 ms | - | None: the index of query 2 is enough |
 | [4. Trips over $1,000](#query-4-trips-over-1000) | 1,628 ms | 41 ms | Partial index on `(trip_total)` |
+| [5. Monthly revenue and its change](#query-5-monthly-revenue-and-its-change) | 3,540 ms | 0.19 ms | Materialized view `monthly_revenue` |
 
 ## How it was measured
 
@@ -177,6 +179,77 @@ Median of 5 runs for the first two columns, 7 for the last. The full index was t
 
 The 5 most expensive trips all cost $9,999.75 and belong to the same company. It looks like a limit of the meter or an error, but the data does not prove it.
 
+## Query 5: monthly revenue and its change
+
+File: `queries/05-monthly-revenue.sql`
+
+The revenue of each month of 2024 and 2025, and its change in percent from the month before.
+
+### Writing the query
+
+It was built in steps, running it after each one: the revenue of each month, the same query in a CTE, the previous month, the percentage.
+
+- **`date_trunc('month', ...)` moves a time to the start of its month.** The result is still a `TIMESTAMP`: `2024-09-01 00:00:00` means September 2024.
+- **`GROUP BY` does not guarantee an order.** The first version had no `ORDER BY`, and the months were in order only because that plan sorted them to group them.
+- **A CTE (`WITH name AS (...)`)** gives a name to a result, which can then be read like a table.
+- **The percentage needs a second CTE.** An alias such as `previous_revenue` cannot be used in the same `SELECT` that creates it.
+- **`round` must contain the whole calculation.** The first version, `round(revenue - previous_revenue) / previous_revenue * 100`, rounded the dollars and not the percentage: 1.69642130081536215700 instead of 1.7.
+- **The first month is `NULL`, not 0.** 0 would mean "no change", which is false.
+- **Calculate first, format at the end.** `to_char` turns the month into text, so it is only in the last `SELECT`. `ORDER BY month` then sorts that text: right with `YYYY-MM`, wrong with month names, where October comes before September.
+
+Two checks: the 24 months add up to $368,559,995.65, the total measured after the load, and February 2024 is +1.7%.
+
+### How `lag` works
+
+```sql
+lag(revenue) OVER (ORDER BY month)
+```
+
+`OVER (ORDER BY month)` puts the rows in a line, and `lag(revenue)` takes the value from the row before:
+
+| month | revenue | previous_revenue |
+|---|---|---|
+| 2024-01 | 11,642,390.95 | `NULL` |
+| 2024-02 | 11,839,894.80 | 11,642,390.95 |
+| 2024-03 | 14,392,074.32 | 11,839,894.80 |
+
+- **It is a window function:** it looks at other rows without merging them. `GROUP BY` goes from 13.3 million trips to 24 months, `OVER` leaves the 24 months as they are and adds a column.
+- **The two `ORDER BY` do different things.** The one inside `OVER` decides which row is the previous one, the one at the end decides the order of the result.
+- **`lag(revenue, 12)`** goes back 12 rows: the same month of the year before. Here it is `NULL` for all of 2024.
+- **`lead(revenue)`** takes the value from the next row.
+- **`PARTITION BY company_id`** inside `OVER` would make a separate line for each company.
+- **It takes the previous row, not the previous month.** If a month were missing, the next one would be compared with the wrong month, without any error. Here all 24 are present.
+
+### What the data shows
+
+- The largest drop is November 2025, -21.7%. November 2024 was -12.2%.
+- March has the largest growth in both years: +21.6% and +30.3%.
+
+### Before and after
+
+| | No change | Index on `(trip_start_timestamp) INCLUDE (trip_total)` | Materialized view |
+|---|---|---|---|
+| Scan | `Parallel Seq Scan` | `Parallel Index Only Scan` | `Seq Scan` on the view |
+| Rows read | 13,306,188 | 13,306,188 | 24 |
+| Pages read | about 264,000 | about 51,000 | 1 |
+| Time | 3,540 ms | 3,238 ms | 0.19 ms |
+| Extra space | - | 400 MB | 24 kB |
+
+Median of 3 runs for the first column, 5 for the others. The index was tested in a transaction, then cancelled.
+
+### What the plans show
+
+- **The index on the time is not used.** There is no `WHERE`, so all the trips are needed, and the index does not contain the amounts. Query 2 filters on the same column and uses it: what matters is how many rows are needed, not which column appears in the query.
+- **CTE and `lag` cost almost nothing.** They work on 24 rows. The time goes into reading and adding up the trips.
+- **A covering index avoids the table, but not the work.** It reads 5 times fewer pages and saves only 9% of the time: the trips to add up are still 13.3 million.
+- **PostgreSQL does not choose the covering index by itself.** With `random_page_cost = 4`, the default, it looks slightly more expensive than the whole table. The time above was measured with 1.1, a value more suitable for an SSD.
+
+### Choices
+
+- **A materialized view.** It stores the result of the first CTE, so the trips are added up once and not at every read. It is worth it because the data is read more often than it changes: one load a month.
+- **Its price: it does not update by itself.** Without a `REFRESH`, a new month would be missing without any error. `elt/3-transform.sql` now does it at the end of every load, and it takes about 3 seconds.
+- **The `REFRESH` is inside the transaction of the load.** Trips and revenue change together, or nothing changes.
+
 ## Questions and answers
 
 Try to answer out loud before reading.
@@ -195,3 +268,9 @@ It reads 713 pages instead of 15,524, and takes about half the time. It costs 90
 
 **5. Can an index with `idx_scan` at 0 always be deleted?**
 No. The one on `trip_id` prevents duplicates, even if no query uses it to search.
+
+**6. What is the difference between a view and a materialized view?**
+A view stores only the query, and runs it again at every read: always up to date, but not faster. A materialized view stores the result: fast, but it stays the same until the next `REFRESH`.
+
+**7. Why is the `REFRESH` inside the transaction of the load?**
+If it fails, the new trips are cancelled too, and everything goes back to how it was. Outside, the trips would already be saved, and the monthly revenue would stay old.

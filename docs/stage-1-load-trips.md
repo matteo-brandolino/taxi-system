@@ -76,7 +76,7 @@ This order is called ELT: extract, load, transform. The data enters the database
 
 1. **Extract:** download the file of the month, if it is not in `data/` yet.
 2. **Load:** empty `trips_raw`, then `COPY` the file into it.
-3. **Transform:** run `elt/3-transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates.
+3. **Transform:** run `elt/3-transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates. At the end it refreshes `monthly_revenue`, added in [slow queries](stage-1-slow-queries.md#query-5-monthly-revenue-and-its-change).
 4. Commit, and print how many trips are new.
 
 - **Why `trips_raw` is still needed.** The CSV contains names, `trips` contains ids, and `COPY` cannot transform the data. A table used as an intermediate stop is called a staging table.
