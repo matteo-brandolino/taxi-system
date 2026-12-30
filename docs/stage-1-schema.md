@@ -196,51 +196,85 @@ Of those 47 MB, 38 are the index on `trip_id` and 10 the one on `id`.
 
 **A foreign key does not create an index.** Filtering by `company_id` still reads the whole table. Which indexes to add is a decision for `stage-1/slow-queries`, with measurements.
 
-## Questions and answers
+## Questions
 
-Try to answer out loud before reading.
+Try to answer out loud, without looking at the notes. The answers are hidden below.
+
+1. Why a `BIGINT` key and not `trip_id`, if it takes more space?
+2. If `id` is already unique, why does `trip_id` need `UNIQUE`?
+3. Can two trips both have `trip_id` set to `NULL`?
+4. Why is the company in `trips` and not in `taxis`?
+5. Why does `areas` not have a generated id, while `companies` does?
+6. If Flash Cab changes its name, how many rows change?
+7. Does `UNIQUE` stop two spellings of the same company?
+8. Why can the end of a trip be `NULL`, but not the start?
+9. Does `CHECK (end >= start)` reject a trip without an end?
+10. What would happen with `JOIN` instead of `LEFT JOIN`?
+11. What happens if `elt/3-transform.sql` runs twice?
+12. Why did the search by `trip_id` become so fast?
+13. Does a search by `company_id` use an index too?
+14. In a plan, what is the difference between `Index Cond` and `Filter`?
+
+<details>
+<summary>Answers</summary>
 
 **1. Why a `BIGINT` key and not `trip_id`, if it takes more space?**
+
 The extra space is only in `trips`. Every table that points to a trip saves 33 bytes per reference, and trips created by our API have no Chicago id to use as a key.
 
 **2. If `id` is already unique, why does `trip_id` need `UNIQUE`?**
+
 The database generates a new `id` for every row, so the same trip loaded twice would get two different ids. Only `UNIQUE` on `trip_id` sees that it is the same trip.
 
 **3. Can two trips both have `trip_id` set to `NULL`?**
+
 Yes. By default PostgreSQL does not treat two `NULL` values as equal, so `UNIQUE` accepts them.
 
 **4. Why is the company in `trips` and not in `taxis`?**
+
 A taxi can change company: 307 did in January. With the company in `taxis`, changing it would also change the past trips.
 
 **5. Why does `areas` not have a generated id, while `companies` does?**
+
 Areas already have an official number, short and unique. Companies have only a name, which is long and can change.
 
 **6. If Flash Cab changes its name, how many rows change?**
+
 One in `companies`. In `trips_raw` it would be 97,512, and missing some of them would leave contradictory data: an update anomaly.
 
 **7. Does `UNIQUE` stop two spellings of the same company?**
+
 No. `Taxicab Insurance Agency Llc` and `Taxicab Insurance Agency, LLC` are different texts for the database.
 
 **8. Why can the end of a trip be `NULL`, but not the start?**
+
 A trip with an unknown end is still a trip. Without a start we cannot place it in time, or in a monthly partition later.
 
 **9. Does `CHECK (end >= start)` reject a trip without an end?**
+
 No. The comparison with `NULL` is unknown, and a `CHECK` rejects only what is false.
 
 **10. What would happen with `JOIN` instead of `LEFT JOIN`?**
+
 The trip with taxi `NA` would disappear without any error: 424,926 trips instead of 424,927. This is why we compare the counts after every load.
 
 **11. What happens if `elt/3-transform.sql` runs twice?**
+
 Nothing changes: existing rows are skipped and each `INSERT` reports 0 rows. Without `ON CONFLICT`, the first table, `companies`, would stop the load.
 
 **12. Why did the search by `trip_id` become so fast?**
+
 `UNIQUE` created an index. The search reads 4 pages instead of 15,752.
 
 **13. Does a search by `company_id` use an index too?**
+
 No. In PostgreSQL only `PRIMARY KEY` and `UNIQUE` create one automatically, a foreign key does not.
 
 **14. In a plan, what is the difference between `Index Cond` and `Filter`?**
+
 `Index Cond` goes straight to the matching rows. `Filter` checks the rows already read and discards the wrong ones.
+
+</details>
 
 ## Open questions
 

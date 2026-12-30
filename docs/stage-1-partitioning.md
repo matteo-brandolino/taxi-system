@@ -113,21 +113,37 @@ It would be worth it with a much larger table, or if only the last 24 months wer
 
 `trips_start_idx` stays too: without partitions, queries 2, 3 and 8 need it.
 
-## Questions and answers
+## Questions
 
-Try to answer out loud before reading.
+Try to answer out loud, without looking at the notes. The answers are hidden below.
+
+1. When is it worth partitioning a table?
+2. Why must the primary key contain the partition column?
+3. Which queries get slower, and why?
+4. Do partitions replace indexes?
+5. How would you partition a table in production, while new rows arrive?
+
+<details>
+<summary>Answers</summary>
 
 **1. When is it worth partitioning a table?**
+
 When the queries almost always filter on the partition column and read a large part of a period, or when old periods must be deleted. Not only because a table has millions of rows: with the right indexes, 13 million are not many.
 
 **2. Why must the primary key contain the partition column?**
+
 Each partition has its own index. To guarantee that an `id` is unique in the whole table, PostgreSQL would have to look in all of them at every `INSERT`, and it does not do it.
 
 **3. Which queries get slower, and why?**
+
 Those without a filter on the partition column: they look in every partition, and planning takes longer too.
 
 **4. Do partitions replace indexes?**
+
 No. The partition reduces the search to a month, the index finds the rows inside it.
 
 **5. How would you partition a table in production, while new rows arrive?**
+
 The simple copy is not enough: the rows that arrive in the meantime would be missing. They must be written to both tables, or copied again before exchanging the names. This is why it is better to decide early.
+
+</details>

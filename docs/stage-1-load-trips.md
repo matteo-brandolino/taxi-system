@@ -196,36 +196,62 @@ The script was deleted after the experiment. It is still in the history of the r
 - **Settings from the environment.** The password is never in the code, and Docker Compose and the script read the same `.env`. If a variable is missing, `os.environ["..."]` stops the script with a `KeyError` that names it.
 - **`uv.lock` is committed.** Everyone installs the same versions, for the same reason the PostgreSQL image is pinned.
 
-## Questions and answers
+## Questions
 
-Try to answer out loud before reading.
+Try to answer out loud, without looking at the notes. The answers are hidden below.
+
+1. Why is one commit per row so slow?
+2. With a single commit, why is `COPY` still much faster than `INSERT`?
+3. Why not `COPY` directly into `trips`?
+4. What is the difference between ELT and ETL?
+5. The load fails halfway. What is in `trips_raw`?
+6. Why is the download outside the transaction?
+7. Why is the file downloaded as `.partial` and renamed at the end?
+8. Why is the end of the month excluded, with `<` and not `<=`?
+9. Why does the load slow down as the table grows?
+10. Why does `Prepaid` have id 115 if there are only 8 payment types?
+
+<details>
+<summary>Answers</summary>
 
 **1. Why is one commit per row so slow?**
+
 At every commit PostgreSQL waits until the change is safely on disk. With 4,000 rows it waits 4,000 times instead of once.
 
 **2. With a single commit, why is `COPY` still much faster than `INSERT`?**
+
 Python sends each `INSERT` and waits for the reply. `COPY` sends all the rows in a stream, and PostgreSQL runs one command.
 
 **3. Why not `COPY` directly into `trips`?**
+
 The CSV has names where `trips` has ids, and `COPY` cannot transform the data. It also has no `ON CONFLICT`: one trip already loaded would stop everything.
 
 **4. What is the difference between ELT and ETL?**
+
 In ELT the raw data enters the database first, and is transformed there. In ETL it is transformed before, outside the database.
 
 **5. The load fails halfway. What is in `trips_raw`?**
+
 The previous month, as before. `TRUNCATE`, `COPY` and the transformation are in one transaction, and in PostgreSQL `TRUNCATE` can be rolled back too.
 
 **6. Why is the download outside the transaction?**
+
 Otherwise `trips_raw` would stay locked while the script waits for the network.
 
 **7. Why is the file downloaded as `.partial` and renamed at the end?**
+
 `run.py` skips the download if the CSV exists. Without the temporary name, a download cut halfway would be taken for a complete month.
 
 **8. Why is the end of the month excluded, with `<` and not `<=`?**
+
 A trip that starts on March 1 at 00:00 belongs to March. With `<=` it would be in both files.
 
 **9. Why does the load slow down as the table grows?**
+
 For each trip PostgreSQL checks the index on `trip_id`, which is random and much larger than the cache. More and more pages must be read from outside it.
 
 **10. Why does `Prepaid` have id 115 if there are only 8 payment types?**
+
 Rows discarded by `ON CONFLICT` still use a number. A gap does not mean that a row is missing.
+
+</details>
