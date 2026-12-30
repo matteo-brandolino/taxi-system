@@ -13,7 +13,6 @@ One command downloads and loads a month. On a sample, `COPY` is about 75 times f
 | `elt/3-transform.sql` | **T**ransform: turns `trips_raw` into the final tables |
 | `elt/run.py` | Runs the three steps in order, for one month |
 | `reference/areas.csv` | The 77 area names, loaded once with the [final schema](stage-1-schema.md#2-load-the-area-names) |
-| `compare_loads.py` | Measures three ways of loading the same 4,000 trips |
 | `pyproject.toml`, `uv.lock` | Python version and dependencies, with the exact versions locked |
 | `.env.example` | Now also contains `POSTGRES_HOST` |
 
@@ -65,18 +64,6 @@ Useful to look at the data before loading it. It does not need the database:
 uv run elt/1-extract.py 2025-01
 ```
 
-### 5. Compare `INSERT` and `COPY`
-
-```bash
-uv run --env-file .env compare_loads.py
-```
-
-It takes about 50 seconds, and needs `data/2025-01.csv`. It writes only to its own table, `load_test`, which can be deleted afterwards:
-
-```bash
-docker compose exec -T postgres psql -U taxi -d taxi -c "DROP TABLE load_test;"
-```
-
 ## How a month is loaded
 
 ```text
@@ -89,7 +76,7 @@ This order is called ELT: extract, load, transform. The data enters the database
 
 1. **Extract:** download the file of the month, if it is not in `data/` yet.
 2. **Load:** empty `trips_raw`, then `COPY` the file into it.
-3. **Transform:** run `elt/3-transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates.
+3. **Transform:** run `elt/3-transform.sql`, which turns names into ids, corrects wrong end times and skips duplicates. At the end it refreshes `daily_totals`, added in [slow queries](stage-1-slow-queries.md#query-6-trips-per-day-and-moving-average).
 4. Commit, and print how many trips are new.
 
 - **Why `trips_raw` is still needed.** The CSV contains names, `trips` contains ids, and `COPY` cannot transform the data. A table used as an intermediate stop is called a staging table.
@@ -189,7 +176,9 @@ At the same speed, 13 million trips would take about 13 hours with A, 2 hours an
 - **From B to C: 3 seconds less.** Both commit once. `COPY` sends the rows in a stream, without waiting for a reply after each one, and PostgreSQL runs one command instead of 4,000.
 - **Almost all the time of B is overhead.** The same rows go in with `COPY` in 0.04 seconds.
 
-### How it is measured
+### How it was measured
+
+The script was deleted after the experiment. It is still in the history of the repository, in [PR 4](https://github.com/matteo-brandolino/taxi-system/pull/4).
 
 - The file is read before the clock starts, so the times do not include reading the CSV.
 - The table is emptied before each run, outside the measured time. The final commit is inside it.
@@ -240,9 +229,3 @@ For each trip PostgreSQL checks the index on `trip_id`, which is random and much
 
 **10. Why does `Prepaid` have id 115 if there are only 8 payment types?**
 Rows discarded by `ON CONFLICT` still use a number. A gap does not mean that a row is missing.
-
-## Next branch
-
-In `stage-1/slow-queries`:
-
-- [ ] Delete `compare_loads.py` and the `load_test` table. The experiment is finished, and its results stay in this file: remove only the command that runs it.

@@ -55,3 +55,7 @@ Five tables with keys and constraints, filled from the raw table: [choices, comm
 ## Stage 1: load trips with Python
 
 13.3 million trips, two full years, loaded with an extract, load and transform process: [commands, choices and measurements](docs/stage-1-load-trips.md).
+
+## Stage 1: slow queries
+
+10 analysis queries on the full table, 6 of them made faster, measured before and after each change: [plans, choices and measurements](docs/stage-1-slow-queries.md).
