@@ -1,8 +1,8 @@
 # Stage 1: slow queries
 
-Branch: `stage-1/slow-queries` (in progress)
+Branch: `stage-1/slow-queries`
 
-This branch writes 10 analysis queries on the 13,306,188 trips of the [full load](stage-1-load-trips.md), then makes the 5 slowest ones faster. Every change is measured before and after.
+This branch writes 10 analysis queries on the 13,306,188 trips of the [full load](stage-1-load-trips.md), then makes 6 of them faster. Queries 7 and 9 are among the slowest, but they stay as they are: they are occasional reports. Every change is measured before and after.
 
 | File | Purpose |
 |---|---|

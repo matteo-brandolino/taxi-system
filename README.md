@@ -58,4 +58,4 @@ Five tables with keys and constraints, filled from the raw table: [choices, comm
 
 ## Stage 1: slow queries
 
-Analysis queries on the full table, measured before and after each change (in progress): [plans, choices and measurements](docs/stage-1-slow-queries.md).
+10 analysis queries on the full table, 6 of them made faster, measured before and after each change: [plans, choices and measurements](docs/stage-1-slow-queries.md).
