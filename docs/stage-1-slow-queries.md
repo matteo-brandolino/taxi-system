@@ -21,6 +21,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [5. Monthly revenue and its change](#query-5-monthly-revenue-and-its-change) | 3,540 ms | 0.65 ms | Materialized view `daily_totals` |
 | [6. Trips per day and moving average](#query-6-trips-per-day-and-moving-average) | 2,464 ms | 1.02 ms | The same materialized view |
 | [7. Top 3 taxis of each company](#query-7-top-3-taxis-of-each-company) | 3,962 ms | - | None: an occasional report |
+| [8. Wait between two trips](#query-8-wait-between-two-trips) | 59 ms | - | None: the index of query 2 is enough |
 
 ## How it was measured
 
@@ -363,6 +364,54 @@ With equal values, the three ranking functions are different:
 ### Choices
 
 - **No view and no index.** It takes 3,962 ms (median of 3 runs), which is fine for a report read now and then. Another view would make every load longer.
+
+## Query 8: wait between two trips
+
+File: `queries/08-wait-between-trips.sql`
+
+How long a taxi waits, on average, between the end of a trip and the start of the next one, on June 12, 2025: 48 minutes and 30 seconds, over 23,253 waits.
+
+### Writing the query
+
+It has two steps: next to each trip, the end of the previous trip of the same taxi; then the difference and its average.
+
+- **`PARTITION BY taxi_id` gives each taxi its own line.** Without it, the first trip of a taxi takes the end of the last trip of another one, without any error:
+
+| taxi_id | Start | Previous end, without `PARTITION BY` | With it |
+|---|---|---|---|
+| 1179 | 15:30 | 15:30 | 15:30 |
+| 1180 | 00:15 | 16:15 | `NULL` |
+| 1180 | 00:45 | 00:30 | 00:30 |
+
+- **`PARTITION BY` decides who is compared with whom, `ORDER BY` decides the order.**
+- **`id` in the `ORDER BY`.** 1,264 trips start at the same time as the previous one of the same taxi, because times are rounded to 15 minutes.
+- **Two timestamps can be subtracted.** The result is an `INTERVAL`, and `avg` works on it too.
+
+### The negative waits
+
+743 waits are negative: the trip starts before the end of the previous one. 596 of them are between trips with the same start time, and 456 are of exactly 15 minutes, so rounding explains a large part. Others look like errors: one is -3 days. Three ways to treat them:
+
+| | Waits | Average |
+|---|---|---|
+| Keep them | 23,996 | 46 min 3 s |
+| Count them as 0 | 23,996 | 47 min 0 s |
+| Discard them | 23,253 | 48 min 30 s |
+
+**Choice: discard them.** 0 means "it left again immediately", but the real wait is unknown. For the small ones 0 would also be reasonable, for -3 days it would not. The three results are close, so the choice does not change the conclusion.
+
+`WHERE trip_start_timestamp >= previous_end` also removes the first trip of each taxi: a comparison with `NULL` is never true.
+
+**A trap of counting them as 0:** `greatest(wait, interval '0')` ignores `NULL`, so the first trip of each taxi would also become a wait of 0, and the average would fall to 42 min 32 s.
+
+### Limits of the result
+
+- **The average is not the typical wait.** The median is 15 minutes: a few very long breaks, up to 21 hours and 45 minutes, raise the average. The data does not say if the taxi was waiting or the driver was resting.
+- **Only one day.** The wait before the first trip of the day is not counted.
+
+### What the plan shows
+
+- **59 ms, median of 5 runs, without a new index.** The index of query 2 finds the 26,516 trips of the day in 643 pages.
+- **`Sort` by taxi, time and id** prepares the lines for `lag`. It is fast because the day is filtered first.
 
 ## Questions and answers
 
