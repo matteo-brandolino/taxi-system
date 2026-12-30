@@ -20,6 +20,7 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [4. Trips over $1,000](#query-4-trips-over-1000) | 1,628 ms | 41 ms | Partial index on `(trip_total)` |
 | [5. Monthly revenue and its change](#query-5-monthly-revenue-and-its-change) | 3,540 ms | 0.65 ms | Materialized view `daily_totals` |
 | [6. Trips per day and moving average](#query-6-trips-per-day-and-moving-average) | 2,464 ms | 1.02 ms | The same materialized view |
+| [7. Top 3 taxis of each company](#query-7-top-3-taxis-of-each-company) | 3,962 ms | - | None: an occasional report |
 
 ## How it was measured
 
@@ -306,6 +307,62 @@ The plan before the view, from the innermost node to the outermost. Each time in
 - **One daily view instead of two.** `daily_totals` has the trips and the revenue of each day. The months can be calculated from the days, not the other way round. There is one `REFRESH` to remember, and the trips are read once.
 - **The price is small.** Query 5 goes from 0.19 to 0.65 ms, because it adds up 731 days instead of reading 24 months. The view takes 80 kB, and the `REFRESH` about 3 seconds, as before.
 - **It stores sums and counts, not averages.** Sums can be added up again by month. The average of the daily averages would be wrong, because days with few trips would weigh as much as the others.
+
+## Query 7: top 3 taxis of each company
+
+File: `queries/07-top-taxis-by-company.sql`
+
+The 3 taxis with the highest revenue in each of the 46 companies: 111 rows, because some companies have fewer than 3 taxis.
+
+### Writing the query
+
+It has three steps: the revenue of each taxi in each company, the ranking, the first 3 with the company name.
+
+- **`ORDER BY ... LIMIT 3` is not enough.** It gives 3 taxis in total, not 3 per company.
+- **`GROUP BY company_id, taxi_id`, both.** 1,031 taxis out of 3,676 worked for more than one company, up to 6. Each one has a row per company: taxi 1179 has $183,608.26 with company 21 and $338,971.39 with company 34.
+- **`WHERE position <= 3` needs another CTE.** PostgreSQL runs `WHERE` before the window functions, so `position` does not exist yet:
+
+```text
+FROM -> WHERE -> GROUP BY -> window functions (OVER) -> ORDER BY -> LIMIT
+```
+
+- **The trips without a taxi are removed first, not at the end.** They are 11, in 3 companies. In company 26 they took position 1, and its only real taxi was at 2. A filter after the ranking would leave a company that starts from position 2.
+
+### How `row_number` works
+
+```sql
+row_number() OVER (PARTITION BY company_id ORDER BY revenue DESC)
+```
+
+`PARTITION BY` splits the rows into groups, `ORDER BY` sorts each group, `row_number()` numbers them from 1. Companies 1 and 2 only, with and without `PARTITION BY`:
+
+| company_id | taxi_id | revenue | without | with |
+|---|---|---|---|---|
+| 1 | 1685 | 302,233.97 | 1 | 1 |
+| 1 | 1563 | 284,119.11 | 2 | 2 |
+| 1 | 25446 | 280,333.33 | 3 | 3 |
+| 2 | 922 | 40,139.73 | 285 | 1 |
+| 2 | 427 | 36,244.06 | 288 | 2 |
+
+With equal values, the three ranking functions are different:
+
+| name | points | `row_number` | `rank` | `dense_rank` |
+|---|---|---|---|---|
+| Ada | 90 | 1 | 1 | 1 |
+| Bob | 80 | 2 | 2 | 2 |
+| Cid | 80 | 3 | 2 | 2 |
+| Dan | 70 | 4 | 4 | 3 |
+
+`row_number` gives always different numbers, and between Bob and Cid the choice is random. Here there are no ties in the first positions, so all three give the same result.
+
+### What the plan shows
+
+- **The ranking costs almost nothing.** It works on about 5,200 rows. The time goes into reading and adding up 13.3 million trips, as in query 5.
+- **`Run Condition: (row_number() OVER w1 <= 3)`.** PostgreSQL understands the filter and stops numbering a company after the third taxi.
+
+### Choices
+
+- **No view and no index.** It takes 3,962 ms (median of 3 runs), which is fine for a report read now and then. Another view would make every load longer.
 
 ## Questions and answers
 
