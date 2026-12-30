@@ -22,6 +22,8 @@ This branch writes 10 analysis queries on the 13,306,188 trips of the [full load
 | [6. Trips per day and moving average](#query-6-trips-per-day-and-moving-average) | 2,464 ms | 1.02 ms | The same materialized view |
 | [7. Top 3 taxis of each company](#query-7-top-3-taxis-of-each-company) | 3,962 ms | - | None: an occasional report |
 | [8. Wait between two trips](#query-8-wait-between-two-trips) | 59 ms | - | None: the index of query 2 is enough |
+| [9. Most frequent routes](#query-9-most-frequent-routes) | 3,471 ms | - | None: an occasional report |
+| [10. Idle taxis](#query-10-idle-taxis) | 2,401 ms | 45 ms | Query rewritten to use the index of query 1 |
 
 ## How it was measured
 
@@ -412,6 +414,58 @@ It has two steps: next to each trip, the end of the previous trip of the same ta
 
 - **59 ms, median of 5 runs, without a new index.** The index of query 2 finds the 26,516 trips of the day in 643 pages.
 - **`Sort` by taxi, time and id** prepares the lines for `lag`. It is fast because the day is filtered first.
+
+## Query 9: most frequent routes
+
+File: `queries/09-most-frequent-routes.sql`
+
+The 10 most frequent routes from one area to another, with their share of all the known routes and their average total.
+
+- **First the groups, then the names.** The CTE goes from 12 million trips to one row per route. The names of the areas are joined after, on a few rows.
+- **`areas` is joined twice**, once for the pickup and once for the dropoff, as in query 4.
+- **The trips with a missing area are removed.** They are 1,318,863, 9.9%: their route is unknown.
+- **`sum(r.trips) OVER ()` is the total of all the rows.** With empty parentheses the window is the whole result, so each row can be divided by the total without a second query. `LIMIT` runs after the window functions, so the total includes all the routes, not only these 10.
+
+What the data shows: the first route is inside the Near North Side, 8.1% of the trips. The routes from O'Hare to the center are fewer, but cost about 60 dollars instead of 10-12.
+
+It takes 3,471 ms (median of 3 runs) and stays as it is: almost all the trips are needed, so an index does not help, and it is an occasional report.
+
+## Query 10: idle taxis
+
+File: `queries/10-idle-taxis.sql`
+
+The taxis without trips in December 2025, the last month loaded, with the date of their last trip: 966 out of 3,676, 26%. For 412 of them the last trip was in 2024.
+
+- **It starts from `taxis`, not from `trips`.** What is missing cannot be found in the table where it is missing: a taxi without any trip would never appear in `trips`.
+- **`max(trip_start_timestamp)` for each taxi** is a correlated subquery: it uses `t.id` from the outer query, so it runs again for each taxi.
+- **`DATE - DATE` gives a number of days.**
+
+### Three ways to write it
+
+| | `GROUP BY` on all the trips | One search per taxi | The same, with `MATERIALIZED` |
+|---|---|---|---|
+| Scan | `Parallel Seq Scan` | `Index Only Scan Backward` | `Index Only Scan Backward` |
+| Searches in the index | - | about 8,300 | 3,676 |
+| Time | 2,401 ms | 87 ms | 45 ms |
+
+Median of 3 runs for the first column, 5 for the others. The result is the same.
+
+- **The index of query 1 stores the trips of each taxi in order of time.** The last one is at the end of its group, so PostgreSQL reads one entry per taxi instead of 13.3 million trips.
+- **Many small searches can be faster than one big read.** Here the groups are few and large: 3,676 taxis, thousands of trips each.
+- **`MATERIALIZED` stops PostgreSQL from copying the CTE.** By default it is merged into the outer query, and the subquery was repeated everywhere `last_trip` appears. With `MATERIALIZED` the result is calculated once and kept in memory. It has nothing to do with a materialized view, which stays on disk.
+- **No new index was needed.** Sometimes the improvement is in how the query is written.
+
+## Which indexes to keep
+
+| Index | Size | Used by |
+|---|---|---|
+| `trips_trip_id_key` | 1,132 MB | The load: it prevents duplicates |
+| `trips_taxi_id_start_idx` | 515 MB | Queries 1 and 10 |
+| `trips_pkey` | 285 MB | No query yet: it is the primary key |
+| `trips_start_idx` | 90 MB | Queries 2, 3 and 8 |
+| `trips_expensive_idx` | 48 kB | Query 4 |
+
+**All of them stay.** `trips_start_idx` must be checked again after `stage-1/partitioning`. `idx_scan` alone is not enough to decide: it was 0 for `trips_expensive_idx`, only because query 4 had not run since the counters started.
 
 ## Questions and answers
 
