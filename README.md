@@ -63,3 +63,7 @@ Five tables with keys and constraints, filled from the raw table: [choices, comm
 ## Stage 1: partitions by month
 
 The same queries on a copy of the table divided by month, and why the original stays as it is: [measurements and choice](docs/stage-1-partitioning.md).
+
+## Stage 1: break it
+
+Deadlock, lost update, useless indexes and a bloated table, caused on purpose and then solved: [steps, measurements and solutions](docs/stage-1-break-it.md).
