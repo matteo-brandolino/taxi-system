@@ -467,30 +467,52 @@ Median of 3 runs for the first column, 5 for the others. The result is the same.
 
 **All of them stay.** `trips_start_idx` was checked again with the [partitions by month](stage-1-partitioning.md), and it is still needed. `idx_scan` alone is not enough to decide: it was 0 for `trips_expensive_idx`, only because query 4 had not run since the counters started.
 
-## Questions and answers
+## Questions
 
-Try to answer out loud before reading.
+Try to answer out loud, without looking at the notes. The answers are hidden below.
+
+1. Does creating an index in production block the database?
+2. Are 515 MB too many for one index?
+3. Would the index on the time help to add up the revenue of all of 2025?
+4. The index of query 1 also helps query 2. Why keep the one on the time?
+5. Can an index with `idx_scan` at 0 always be deleted?
+6. What is the difference between a view and a materialized view?
+7. Why is the `REFRESH` inside the transaction of the load?
+8. When is an index the right choice, and when a materialized view?
+
+<details>
+<summary>Answers</summary>
 
 **1. Does creating an index in production block the database?**
+
 `CREATE INDEX` blocks the writes on that table until it ends, not the reads, and not the other tables. `CREATE INDEX CONCURRENTLY` lets the writes continue. Its price: it is slower, it cannot run inside a transaction, and if it fails it leaves an `INVALID` index to delete. `DROP INDEX` is quick but blocks the reads too, so it also has a `CONCURRENTLY` version.
 
 **2. Are 515 MB too many for one index?**
+
 It depends on how often the query runs. For a monthly report, 833 ms are fine and the index is not worth it. For a screen that opens all the time, such as "my last trips", it is. Disk space is the smaller cost: every `INSERT` must also update the index, and the pages in use take space in the cache. The indexes on `trips` now take 1,931 MB, almost as much as the table (2,065 MB).
 
 **3. Would the index on the time help to add up the revenue of all of 2025?**
+
 No. That is 6,825,838 trips, 51% of the table, and the index does not contain the amounts, so the trips must be read from the table anyway. PostgreSQL chooses the `Parallel Seq Scan`: 1,694 ms, against 1,926 ms when it is forced to use the index, even though the index halves the pages (141,195 instead of 264,233). A sequential scan is a problem only when it reads everything to keep a few rows.
 
 **4. The index of query 1 also helps query 2. Why keep the one on the time?**
+
 It reads 713 pages instead of 15,524, and takes about half the time. It costs 90 MB and one more index to update at every `INSERT`. It is useful, not essential, so the final decision comes after the 10 queries, looking at `idx_scan` in `pg_stat_user_indexes`. The index of query 1 is essential: without it, that query goes back to hundreds of milliseconds.
 
 **5. Can an index with `idx_scan` at 0 always be deleted?**
+
 No. The one on `trip_id` prevents duplicates, even if no query uses it to search.
 
 **6. What is the difference between a view and a materialized view?**
+
 A view stores only the query, and runs it again at every read: always up to date, but not faster. A materialized view stores the result: fast, but it stays the same until the next `REFRESH`.
 
 **7. Why is the `REFRESH` inside the transaction of the load?**
+
 If it fails, the new trips are cancelled too, and everything goes back to how it was. Outside, the trips would already be saved, and the monthly revenue would stay old.
 
 **8. When is an index the right choice, and when a materialized view?**
+
 An index is for finding a few rows among many, such as the last trips of a taxi. A materialized view is for summarizing many rows into a small result, when the data changes rarely. For the trips in progress right now it would be wrong: the data changes all the time, so it would always be old or always refreshing. There, a partial index on the trips still open fits better.
+
+</details>
