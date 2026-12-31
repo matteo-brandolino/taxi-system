@@ -489,7 +489,7 @@ Try to answer out loud, without looking at the notes. The answers are hidden bel
 
 **2. Are 515 MB too many for one index?**
 
-It depends on how often the query runs. For a monthly report, 833 ms are fine and the index is not worth it. For a screen that opens all the time, such as "my last trips", it is. Disk space is the smaller cost: every `INSERT` must also update the index, and the pages in use take space in the cache. The indexes on `trips` now take 1,931 MB, almost as much as the table (2,065 MB).
+It depends on how often the query runs. For a monthly report, 833 ms are fine and the index is not worth it. For a screen that opens all the time, such as "my last trips", it is. Disk space is the smaller cost: every `INSERT` must also update the index, and the pages in use take space in the cache. The indexes on `trips` now take 2,022 MB, almost as much as the table (2,065 MB).
 
 **3. Would the index on the time help to add up the revenue of all of 2025?**
 
