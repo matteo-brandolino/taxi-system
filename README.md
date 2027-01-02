@@ -67,3 +67,7 @@ The same queries on a copy of the table divided by month, and why the original s
 ## Stage 1: break it
 
 Deadlock, lost update, useless indexes and a bloated table, caused on purpose and then solved: [steps, measurements and solutions](docs/stage-1-break-it.md).
+
+## Stage 2: API skeleton
+
+FastAPI, a connection pool and `GET /health`, which answers `503` when PostgreSQL is down and recovers on its own: [commands, choices and measurements](docs/stage-2-api-skeleton.md).
